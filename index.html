@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<!-- ═══════════════════════════════════════════════════════════════════
+  index.html — Estrutura HTML do CHAINWEAPON ROGUELIKE
+
+  PAPEL: Define EXCLUSIVAMENTE a estrutura estática da UI (o esqueleto).
+  Toda lógica de estado, dados e renderização dinâmica vivem em script.js.
+  O CSS (style.css) cuida de toda aparência visual e animações.
+
+  ARQUITETURA DE TELAS:
+    • Apenas uma <div class="screen"> fica visível por vez (classe "active").
+    • script.js alterna telas via showScreen(id).
+    • Overlays (.overlay) ficam ocultos (classe "hidden") e são ativados
+      via show(id) / hide(id).
+
+  REGRA DE OURO: este arquivo NÃO define comportamento nem aparência;
+  ele apenas nomeia os elementos que o JS vai preencher e o CSS vai estilizar.
+═══════════════════════════════════════════════════════════════════ -->
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CHAIN WEAPON — Roguelike</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ═══ HEADER PERSISTENTE ═══════════════════════════════════════════
+  Aparece em TODAS as telas — não é uma .screen, fica fora do fluxo normal.
+  Contém:
+    • #header-relics: populado por renderHeader() ao coletar relíquias;
+      cada relíquia vira um .relic-badge com tooltip on-hover.
+    • #gold-display: oculto até iniciar run (style.display='flex' em startNewRun()).
+    • #header-stats: Ato / Andar / Score — atualizados por renderStats() a cada ação.
+    • #header-actions: botões de ação global (Glossário e Reset de Run).
+-->
+<div id="header">
+  <div id="logo">CHAIN<span>WEAPON</span> <span style="font-family:var(--font-m);font-size:10px;color:var(--dim);font-weight:400;letter-spacing:1.5px;margin-left:2px;">ROGUELIKE</span></div>
+
+  <!-- Renderizado por renderHeader(): ícone de cada relíquia coletada na run -->
+  <div id="header-relics"></div>
+
+  <div style="display:flex;gap:14px;align-items:center">
+    <!-- Oculto na title screen; aparece em startNewRun() -->
+    <div id="gold-display" style="display:none">💰 <span id="gold-val">0</span></div>
+
+    <!-- Estatísticas da run; atualizadas por renderStats() -->
+    <div id="header-stats">
+      <span class="hs-item"><span class="hs-label">Ato</span><b id="stat-act">1</b></span>
+      <span class="hs-item"><span class="hs-label">Andar</span><b id="stat-floor">1</b></span>
+      <span class="hs-item"><span class="hs-label">Score</span><b id="stat-score">0</b></span>
+    </div>
+
+    <div id="header-actions">
+      <!-- openGlossary(): abre overlay com abas explicativas das regras -->
+      <button class="btn-icon" id="btn-glossary" onclick="openGlossary()" title="Glossário">📖</button>
+      <!-- requestResetRun(): exige confirmação antes de destruir a run atual -->
+      <button class="btn-icon" id="btn-reset-run" onclick="requestResetRun()" title="Reiniciar Run">↺</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ TELA: TITLE SCREEN ════════════════════════════════════════════
+  Tela inicial do jogo, exibida ao abrir e ao voltar do Game Over ou Vitória.
+  Único elemento interativo: o botão "NOVA RUN".
+  startNewRun() em script.js:
+    1. Incrementa _runGen (invalida setTimeouts pendentes de runs antigas)
+    2. Gera deck inicial via generateStarterDeck(8)
+    3. Popula G (estado global) com valores base
+    4. Chama showScreen('map-screen') e renderMap()
+-->
+<div id="title-screen" class="screen active"><!-- "active" = visível por padrão ao carregar a página -->
+  <div id="title-logo">CHAIN<span>WEAPON</span></div>
+  <div id="title-sub">ROGUELIKE DECKBUILDER</div>
+  <div id="title-desc">
+    Jogue cartas e cause dano <b style="color:var(--c5)">imediatamente</b> — sem esperar o fim do turno.<br>
+    Cartas custo 0 não gastam energia. Construa fluxo, encadeie bônus de combo.<br>
+    Skills geram recursos. Powers passivam builds. Finishers explodem tudo.
+  </div>
+  <button class="btn primary" style="flex:none;width:240px;padding:15px;font-size:16px;letter-spacing:2px" onclick="startNewRun()">▶ NOVA RUN</button>
+</div>
+
+<!-- ═══ TELA: MAP SCREEN ══════════════════════════════════════════════
+  Exibida entre combates. O jogador escolhe o próximo nó para visitar.
+  
+  #map-canvas: populado por renderMap(). Cada nó do generateMap() vira
+  um <div class="map-node type-{tipo}"> com estado:
+    • available (clicável, aciona enterNode(node))
+    • current (posição atual)
+    • visited (já visitado, opaco)
+    • locked (inacessível — não filho do nó atual)
+  
+  enterNode(node) despacha para:
+    combat/elite/boss → startCombat(type)
+    shop             → openShop()
+    relic            → openRelicNode()
+    event            → openEvent()
+-->
+<div id="map-screen" class="screen">
+  <div id="map-title">MAPA DA RUN</div>
+  <div id="map-subtitle">Escolha seu próximo destino</div>
+  <!-- Conteúdo injetado dinamicamente por renderMap() -->
+  <div id="map-canvas"></div>
+  <!-- Legenda visual estática dos tipos de nó -->
+  <div id="map-legend">
+    <div class="legend-item"><div class="legend-dot" style="border-color:var(--c1)"></div>Combate</div>
+    <div class="legend-item"><div class="legend-dot" style="border-color:var(--c4)"></div>Elite</div>
+    <div class="legend-item"><div class="legend-dot" style="border-color:var(--c5)"></div>Boss</div>
+    <div class="legend-item"><div class="legend-dot" style="border-color:var(--gold)"></div>Loja</div>
+    <div class="legend-item"><div class="legend-dot" style="border-color:var(--relic)"></div>Tesouro</div>
+    <div class="legend-item"><div class="legend-dot" style="border-color:var(--cW)"></div>Evento</div>
+  </div>
+</div>
+
+<!-- ═══ TELA: COMBAT SCREEN ══════════════════════════════════════════
+  Tela principal de combate. Todas as seções são preenchidas por renderAll().
+  PRINCÍPIO FUNDAMENTAL: o dano de cada carta é INSTANTÂNEO ao jogar —
+  não existe "fase de resolução" separada. O combo influencia MULTIPLICADORES,
+  nunca bloqueia o dano.
+-->
+<div id="combat-screen" class="screen">
+
+  <!-- ── COMBO TRACKER ────────────────────────────────────────────────
+    Exibe a sequência de cartas jogadas neste turno.
+
+    #combo-track: renderizado por renderCombo() — cada carta no G.combo
+      vira um slot visual (.combo-slot). Slots perfeit os ganham classe .cs-perfect.
+    #combo-mult: multiplicador acumulado (renderCombo() atualiza cor conforme valor).
+    #flow-counter: visível (classe .active) quando ≥2 cartas foram jogadas no turno.
+    #combo-dmg-preview: estimativa de dano bônus calculada por calcComboDmg().
+    #combo-pattern-badge: nome do padrão detectado por checkComboPatterns()
+      (ex: "PERFECT", "APEX CHAIN", "RAMPAGE", "OVERDRIVE").
+    #combo-desc: dica contextual; muda conforme estado atual do combo.
+  -->
+  <div id="combo-section">
+    <div id="combo-header">
+      <span id="combo-label">SEQUÊNCIA DE COMBO</span>
+      <div id="combo-right">
+        <span id="combo-pattern-badge" style="font-family:var(--font-m);font-size:10px;color:var(--cW);display:none"></span>
+        <span id="flow-counter">🔥 <span id="flow-val">0</span> CARTAS</span>
+        <span id="combo-dmg-preview"></span>
+        <span id="combo-mult">×1.0</span>
+      </div>
+    </div>
+    <!-- Slots do combo injetados por renderCombo(); scroll automático para a direita -->
+    <div id="combo-track-wrap"><div id="combo-track"></div></div>
+    <div id="combo-desc">Jogue cartas em ordem <b>crescente</b> — cada arma empilhada adiciona +30% ao dano da posição</div>
+  </div>
+
+  <!-- ── INIMIGOS ──────────────────────────────────────────────────────
+    Populado por renderEnemies(). Cada entrada em G.enemies vira um .enemy-card.
+    Clicar num inimigo muda G.targetIdx (alvo principal das cartas com dano focalizado).
+    Exibe: nome, tipo, barra de HP (colorida por %), intenção de ataque,
+    pips de status (burn 🔥 / freeze ❄️ / shock ⚡ / armor 🛡️) e retrato gerado
+    por robohash.org (determinístico por tipo de inimigo).
+  -->
+  <div id="enemies-section"></div>
+
+  <!-- ── MINAS ARMADAS (persistentes) ─────────────────────────────────
+    Visível apenas quando G.traps.length > 0 (controlado por renderTraps()).
+    Exibe pips pulsantes (animação CSS trap-armed) de cada mina em G.traps.
+    Minas detonam automaticamente em detonateTraps() no início de enemyTurn(),
+    causando dano em área antes de qualquer ataque inimigo.
+  -->
+  <div id="traps-bar" style="display:none"></div>
+
+  <!-- ── HUD DO JOGADOR + ENERGIA ──────────────────────────────────────
+    Duas colunas lado a lado, populadas por renderPlayer() e renderEnergy().
+
+    player-section:
+      • Barra de HP com cor dinâmica (verde > amarelo > vermelho conforme %)
+      • player-shield-info: visível apenas quando G.shieldNext=true
+      • player-armor-info: visível apenas quando G.armor > 0
+      • active-powers: pips dos powers passivos ativos (renderActivePowers())
+
+    energy-section:
+      • energy-pips: um pip por unidade de energia max efetiva;
+        classe "on" nos que ainda estão disponíveis
+      • hand-size-info: G.handSize (máximo de cartas na mão)
+      • gold-combat: ouro atual (duplica a informação do header)
+  -->
+  <div id="status-hud">
+    <div id="player-section">
+      <span id="player-label">⚡ JOGADOR</span>
+      <div id="player-hp-bar"><div id="player-hp-fill" style="width:100%"></div></div>
+      <span id="player-hp-text">50 / 50</span>
+      <span id="player-shield-info" style="display:none">🛡️ SHIELD</span>
+      <span id="player-armor-info" style="display:none">🛡️ Armadura: <b id="player-armor-val">0</b></span>
+      <div id="player-status-bar"></div>
+      <div id="active-powers"></div>
+    </div>
+
+    <div id="energy-section">
+      <span id="energy-label">⚡ Energia</span>
+      <div id="energy-pips"></div>
+      <span id="energy-num">8 / 8</span>
+      <span id="hand-size-info">Mão: <b id="hs-val">5</b></span>
+      <span id="gold-combat">💰 <b id="gold-combat-val">0</b></span>
+    </div>
+  </div>
+
+  <!-- ── MÃO DO JOGADOR ────────────────────────────────────────────────
+    #hand-cards: populado por renderHand() com elementos criados por makeCardEl().
+    Cada carta recebe classe CSS conforme seu tipo:
+      weapon → .card (base)
+      skill  → .card-skill
+      power  → .card-power
+      status → .card-status
+      finisher → .card-finisher
+      trap   → .card-trap
+    Cartas com custo > G.energy ganham .disabled (escurecidas, mas clicáveis).
+    Clicar seleciona (selectCard(idx) → G.selected = idx), habilitando os botões.
+  -->
+  <div id="hand-section">
+    <div id="hand-header">
+      <span id="hand-label">🃏 MÃO</span>
+      <!-- Contadores ao vivo de cartas no deck e no descarte -->
+      <span id="deck-count">Deck: <b id="deck-size">0</b> · Desc: <b id="disc-size">0</b></span>
+    </div>
+    <div id="hand-cards"></div>
+  </div>
+
+  <!-- ── BARRA DE AÇÕES ─────────────────────────────────────────────────
+    renderActions() habilita/desabilita os botões conforme G.selected e G.phase.
+    playSelected(): lê G.hand[G.selected], executa efeito da carta (dano/skill/power/etc).
+    endTurn(): encerra turno do jogador, aciona enemyTurn() via safeTimeout().
+    discardSelected(): remove a carta da mão e a move para G.discard sem efeito.
+  -->
+  <div id="action-bar">
+    <button class="btn primary" id="btn-play"    onclick="playSelected()">▶ JOGAR</button>
+    <button class="btn"         id="btn-end"     onclick="endTurn()">⏭ FIM TURNO</button>
+    <button class="btn danger"  id="btn-discard" onclick="discardSelected()">✕ DESCARTAR</button>
+  </div>
+
+  <!-- ── LOG DE COMBATE ──────────────────────────────────────────────────
+    addLog(cls, msg) empurra linhas HTML aqui (máximo 4; logLines.shift() ao exceder).
+    setLog(html) substitui tudo de uma vez (usado para mensagens de turno).
+    Classes de cor: dmg (vermelho), good (verde), util (azul), wild (roxo),
+    warn (amarelo), info (branco acinzentado).
+  -->
+  <div id="log">Bem-vindo ao CHAINWEAPON ROGUELIKE — construa combos, colete relíquias, vença o Boss!</div>
+
+</div>
+
+<!-- ── BANNER DE TURNO ───────────────────────────────────────────────────
+  Mensagem flutuante posicionada via CSS fixed (ex: "TURNO 3").
+  Appended ao body por showTurnBanner() — aparece e some com animação banner-fade.
+-->
+<div id="turn-banner"></div>
+
+<!-- ── TOAST STACK DE RECOMPENSAS ────────────────────────────────────────
+  showRewardToast(icon, title, desc, color) cria elementos aqui sempre que
+  o jogador ganha algo: ouro, cura, energia, carta, relíquia.
+  Empilha até 4 toasts simultâneos no canto superior direito.
+  Cada toast se remove automaticamente após ~3 s (timeout no JS).
+  Garante que NENHUM ganho passa despercebido — feedback garantido.
+-->
+<div id="reward-toast-stack"></div>
+
+<!-- ═══════════════════════════════════════════════════════════════════
+  OVERLAYS (modais sobrepostos à tela ativa)
+  Todos começam com .hidden (display:none via CSS).
+  show(id) → remove .hidden | hide(id) → adiciona .hidden
+═══════════════════════════════════════════════════════════════════ -->
+
+<!-- OVERLAY: RECOMPENSA PÓS-COMBATE ─────────────────────────────────────
+  Exibido por showReward() após vitória em combate normal.
+  Gera 3 cartas aleatórias do CATALOG (respeitando maxCopies):
+    • chooseReward(def): adiciona ao G.deck, embaralha, volta ao mapa.
+    • skipReward(): pula sem adicionar carta, volta ao mapa.
+  Nota: após boss, não exibe recompensa — avança de ato ou exibe vitória.
+-->
+<div id="overlay-reward" class="overlay hidden">
+  <div class="modal">
+    <h2>COMBATE VENCIDO</h2>
+    <p id="reward-title-text">Escolha uma carta para adicionar ao seu deck.</p>
+    <div id="reward-info"></div><!-- Tamanho do deck e ouro atual -->
+    <div id="reward-cards"></div><!-- 3 cartas injetadas por showReward() -->
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+      <button class="btn" onclick="skipReward()">Pular Recompensa</button>
+      <button id="btn-proceed-map" class="btn gold" onclick="proceedAfterReward()">Continuar →</button>
+    </div>
+  </div>
+</div>
+
+<!-- OVERLAY: LOJA ──────────────────────────────────────────────────────
+  openShop() sorteia 3 itens de SHOP_ITEMS (sem reposição por run).
+  buyShopItem(i): debita G.gold, aplica efeito, marca como sold.
+  renderShop(): re-renderiza os itens após compra (mostra "esgotado").
+  renderShopRemove(): lista cartas do deck para remoção paga (75💰 cada).
+    Remove UMA cópia da carta escolhida (deck primeiro, depois descarte).
+-->
+<div id="overlay-shop" class="overlay hidden">
+  <div class="modal">
+    <h2>🏪 LOJA</h2>
+    <p>💰 Ouro: <b id="shop-gold" style="color:var(--gold)">0</b></p>
+    <div id="shop-section"></div><!-- Itens à venda, gerados por renderShop() -->
+    <div style="margin-top:10px;font-size:10px;color:var(--dim);font-family:var(--font-m)">
+      Remover carta do deck: <b id="shop-remove-price" style="color:var(--gold)">75💰</b>
+    </div>
+    <div id="shop-remove-area" style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap;justify-content:center"></div>
+    <button class="btn primary" style="margin-top:12px" onclick="leaveShop()">Sair da Loja →</button>
+  </div>
+</div>
+
+<!-- OVERLAY: EVENTO ALEATÓRIO ──────────────────────────────────────────
+  openEvent() sorteia um evento de EVENTS_DB (11 eventos disponíveis).
+  Renderiza: ícone, título, descrição, botões de escolha.
+  resolveEvent(choice):
+    1. Aplica custo (hpCost → reduz maxHp; goldCost → debita ouro)
+    2. Resolve recompensa: relic, epic_card, 2common, remove_random,
+       energy_up, heal, upgrade_card, fusion (abre UI de fusão), etc.
+  Se goldCost e ouro insuficiente: cancela e volta ao mapa.
+-->
+<div id="overlay-event" class="overlay hidden">
+  <div class="modal">
+    <div id="event-icon" style="font-size:48px;margin-bottom:8px">🎲</div>
+    <h2 id="event-title">EVENTO</h2>
+    <p id="event-desc">Descrição do evento</p>
+    <div id="event-choices"></div><!-- Botões de escolha injetados por openEvent() -->
+  </div>
+</div>
+
+<!-- OVERLAY: TESOURO (RELÍQUIA) ────────────────────────────────────────
+  openRelicNode() sorteia uma relíquia de RELICS_DB excluindo as já coletadas.
+  claimRelic(): adiciona ao G.relics, aciona r.onPickup(G) se existir
+  (ex: VITALITY aplica +15 maxHp imediatamente).
+-->
+<div id="overlay-relic" class="overlay hidden">
+  <div class="modal">
+    <h2>💎 TESOURO</h2>
+    <p>Você encontrou uma relíquia!</p>
+    <div id="relic-reward"></div><!-- Detalhes da relíquia sorteada -->
+    <button class="btn primary" onclick="claimRelic()">Coletar →</button>
+  </div>
+</div>
+
+<!-- OVERLAY: GAME OVER ─────────────────────────────────────────────────
+  Exibido por handleGameOver() quando G.playerHp ≤ 0 sem relíquia Fênix.
+  Mostra resumo da run: ato, score, combos totais, melhor combo, relíquias.
+  goTitle() limpa overlays e volta à title screen para nova run.
+-->
+<div id="overlay-gameover" class="overlay hidden">
+  <div class="modal">
+    <h2 style="color:var(--c5)">SISTEMA OFFLINE</h2>
+    <p>Você foi destruído. Sua run terminou.</p>
+    <div class="modal-stats">
+      <div class="modal-stat"><div class="modal-stat-label">Ato / Andar</div><div class="modal-stat-value" id="go-floor">-</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Score</div><div class="modal-stat-value" id="go-score">-</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Combos</div><div class="modal-stat-value" id="go-combos">-</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Melhor Combo</div><div class="modal-stat-value" id="go-best">-</div></div>
+    </div>
+    <div id="go-relics" style="margin-bottom:14px;font-size:12px;color:var(--dim)"></div>
+    <button class="btn primary" onclick="goTitle()">↺ NOVA RUN</button>
+  </div>
+</div>
+
+<!-- OVERLAY: VITÓRIA FINAL ────────────────────────────────────────────
+  Exibido por handleCombatVictory() ao derrotar o Boss do Ato 2 (OMEGA-X).
+  A progressão é: Ato 1 Boss → avança ao Ato 2 (sem mostrar este overlay);
+  Ato 2 Boss → mostra MISSÃO COMPLETA.
+-->
+<div id="overlay-victory" class="overlay hidden">
+  <div class="modal">
+    <h2 style="color:var(--c2)">MISSÃO COMPLETA</h2>
+    <p>Você destruiu o Boss e venceu a run!</p>
+    <div class="modal-stats">
+      <div class="modal-stat"><div class="modal-stat-label">Score Final</div><div class="modal-stat-value" id="v-score">-</div></div>
+      <div class="modal-stat"><div class="modal-stat-label">Combos</div><div class="modal-stat-value" id="v-combos">-</div></div>
+    </div>
+    <button class="btn primary" onclick="goTitle()">↺ JOGAR NOVAMENTE</button>
+  </div>
+</div>
+
+<!-- OVERLAY: LABORATÓRIO DE FUSÃO ─────────────────────────────────────
+  Aberto por openFusionUI() (normalmente via evento "fusion" no mapa).
+  O jogador clica em 2 cartas distintas do pool deck+descarte.
+  renderFusionUI() destaca a seleção e prevê o resultado via FUSION_TABLE.
+  executeFusion():
+    1. Busca na FUSION_TABLE pelo par (cA.id, cB.id) em qualquer ordem.
+    2. Se encontrado: usa a definição do CATALOG como resultado.
+    3. Se não: cria "Fusão Genérica" mesclando atributos das duas cartas.
+    4. Remove os originais, insere a nova carta, embaralha o deck.
+  _fusSelA / _fusSelB: estado da seleção (variáveis globais fora de G).
+-->
+<div id="overlay-fusion" class="overlay hidden">
+  <div class="modal" style="max-width:700px">
+    <h2>⚗️ LABORATÓRIO DE FUSÃO</h2>
+    <p id="fusion-info">Selecione a 1ª carta para fundir.</p>
+    <div id="fusion-grid"></div><!-- Cartas do deck/descarte injetadas por renderFusionUI() -->
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+      <button class="btn primary" id="fusion-btn" onclick="executeFusion()" disabled>⚗️ FUNDIR CARTAS</button>
+      <button class="btn" onclick="hide('overlay-fusion');returnToMap()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- OVERLAY: CONFIRMAÇÃO DE RESET ─────────────────────────────────────
+  requestResetRun() exibe este overlay (botão ↺ do header).
+  Serve como barreira de confirmação — impede reset acidental.
+  confirmResetRun():
+    1. Fecha todos os overlays possíveis (defesa robusta).
+    2. Chama startNewRun() → recria G do zero e invalida timeouts pendentes.
+-->
+<div id="overlay-reset-confirm" class="overlay hidden">
+  <div class="modal" style="max-width:420px">
+    <h2 style="color:var(--c5)">↺ REINICIAR RUN?</h2>
+    <p>Todo o progresso desta run será perdido — deck, ouro, relíquias e posição no mapa. Esta ação não pode ser desfeita.</p>
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:8px">
+      <button class="btn danger" onclick="confirmResetRun()">↺ SIM, REINICIAR</button>
+      <button class="btn" onclick="hide('overlay-reset-confirm')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- OVERLAY: GLOSSÁRIO ────────────────────────────────────────────────
+  Aberto por openGlossary() (botão 📖 do header). Disponível a qualquer momento.
+  Conteúdo 100% estático — GLOSSARY_DATA em script.js define as abas:
+    Combate | Cartas | Combo | Minas | Fusão | Status
+  switchGlossaryTab(key) troca a aba sem reabrir o overlay.
+  renderGlossary() re-renderiza tabs + body da aba ativa.
+  NÃO lê nem altera G — puramente informativo sobre as regras já implementadas.
+-->
+<div id="overlay-glossary" class="overlay hidden">
+  <div class="modal" id="glossary-modal" style="max-width:760px;text-align:left">
+    <h2 style="text-align:center">📖 GLOSSÁRIO</h2>
+    <div id="glossary-tabs"></div><!-- Abas geradas por renderGlossary() -->
+    <div id="glossary-body"></div><!-- Conteúdo da aba ativa -->
+    <div style="display:flex;justify-content:center;margin-top:14px">
+      <button class="btn" onclick="hide('overlay-glossary')">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- script.js carregado APÓS o HTML para garantir que todos os elementos
+  acima já existam no DOM quando o JS os referenciar (sem necessidade de
+  DOMContentLoaded — a posição no fim do <body> já garante isso). -->
+<script src="script.js"></script>
+</body>
+</html>
